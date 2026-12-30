@@ -43,7 +43,8 @@ async def start(message: Message, state: FSMContext, s, user):
         await message.answer(
             "👋 Это бот «12-недельный год».\n\nВместо планов на год — короткий цикл в 12 недель: "
             "видение, 1–3 цели, конкретные действия и честная оценка каждую неделю.\n\n"
-            "Настройка займёт минут десять. Её можно прервать и продолжить командой /start."
+            "Настройка займёт минут десять. Её можно прервать и продолжить командой /start.",
+            reply_markup=ui.METHOD_KB,
         )
     await service.start_draft(s, user.id)
     await next_step(message, state, s, user)
@@ -51,7 +52,24 @@ async def start(message: Message, state: FSMContext, s, user):
 
 @router.message(Command("help"))
 async def help_(message: Message):
-    await message.answer(HELP)
+    await message.answer(HELP, reply_markup=ui.METHOD_KB)
+
+
+# Незаконченный ввод не сбрасываем: справку удобно читать прямо во время настройки
+@router.message(Command("method"))
+async def method(message: Message):
+    await show(message, ui.method_view(0))
+
+
+@router.callback_query(F.data.startswith("method:"))
+async def method_page(call: CallbackQuery):
+    await show(call, ui.method_view(int(call.data.split(":")[1])))
+
+
+@router.callback_query(F.data == "method")
+async def method_open(call: CallbackQuery):
+    """Из приветствия и справки открываем новым сообщением, чтобы их не затирать."""
+    await say(call, *ui.method_view(0))
 
 
 @router.message(Command("cancel"))

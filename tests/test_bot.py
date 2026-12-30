@@ -420,3 +420,19 @@ async def test_calendar_navigation(app):
     assert "Старт: Вс, 15.02" in await app.click("15")
     assert (await app.cycle(DRAFT)).start == date(2026, 2, 15)
     assert "устарела" in await app.press("cal:2026-03")
+
+
+async def test_method_pages_do_not_interrupt_setup(app):
+    from bot.method import PAGES
+
+    app.at(WED)
+    await app.write("/start")
+    assert "Суть" in await app.click("О методике")
+    assert isinstance(app.tg.sent[-1], SendMessage)
+    for title, _ in PAGES[1:]:
+        assert title in await app.click(title)
+        assert isinstance(app.tg.sent[-1], EditMessageText)
+    assert "Суть" in await app.write("/method")
+    assert "Когда начинаем" in await app.write("UTC+3")
+    await app.write("/help")
+    assert "Суть" in await app.click("О методике")

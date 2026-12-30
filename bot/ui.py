@@ -7,6 +7,7 @@ from html import escape
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 
 from bot import planning as p
+from bot.method import PAGES
 from bot.models import ACTIVE, DAYS, DRAFT, ONCE, Cycle, Goal, Tactic, User
 from bot.service import MAX_GOALS, MAX_TACTICS
 
@@ -113,6 +114,16 @@ def schedule(t: Tactic) -> str:
 
 def metric(g: Goal) -> str:
     return f"{num(p.current_value(g))} → {num(g.target_value)} {escape(g.unit)}".strip()
+
+
+METHOD_KB = kb([btn("📖 О методике", "method")])
+
+
+def method_view(page: int):
+    page = min(max(page, 0), len(PAGES) - 1)
+    title, text = PAGES[page]
+    contents = [btn(f"• {name}" if i == page else name, f"method:{i}") for i, (name, _) in enumerate(PAGES)]
+    return f"<b>{title}</b>\n\n{text}", kb(*grid(contents, 2))
 
 
 def day_view(cycle: Cycle, d: date, today: date, header: str = ""):
