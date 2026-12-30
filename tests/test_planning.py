@@ -179,3 +179,24 @@ def test_week_can_start_on_any_day():
     assert p.week_stat(c, 1) == p.Stat(2, 2)
     assert p.review_week(c, date(2026, 1, 11)) is None
     assert p.review_week(c, wednesday) == 1
+
+
+def test_calendar_offers_every_allowed_day_once():
+    from bot import ui
+
+    first, last = date(2026, 12, 30), date(2027, 3, 30)
+    month, seen = first, []
+    while month:
+        rows = ui.calendar_rows(month, first, last)
+        assert all(len(r) == 7 for r in rows[1:])
+        for row in rows[2:]:
+            for weekday, b in enumerate(row):
+                if b.callback_data != "noop":
+                    d = date.fromisoformat(b.callback_data.removeprefix("start:"))
+                    assert d.weekday() == weekday and b.text == str(d.day)
+                    seen.append(d)
+        nxt = rows[0][2].callback_data
+        month = None if nxt == "noop" else date.fromisoformat(nxt[4:] + "-01")
+    assert seen == [first + timedelta(days=i) for i in range(91)]
+    assert ui.calendar_rows(first, first, last)[0][0].callback_data == "noop"
+    assert ui.calendar_rows(last, first, last)[0][0].callback_data == "cal:2027-02"

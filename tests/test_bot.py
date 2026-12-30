@@ -151,7 +151,7 @@ async def setup_cycle(app, uid=1):
     app.at(WED)
     assert "часовой пояс" in await app.write("/start", uid)
     assert "Когда начинаем" in await app.click("Москва", uid)
-    assert "Долгосрочное" in await app.click("Пн, 12.01", uid)
+    assert "Долгосрочное" in await app.click("12", uid)
     assert "12 недель" in await app.write("Здоровье <и> свобода & покой", uid)
     assert "название цели" in await app.write("Быть в форме", uid)
     assert "измерим" in await app.write("Похудеть <b>", uid)
@@ -408,3 +408,15 @@ async def test_start_on_any_day(app):
     app.at(friday + timedelta(days=6), 19)
     assert "Неделя 1 заканчивается" in (await app.tick())[0]
     assert "09.01–15.01" in await app.write(ui.WEEK)
+
+
+async def test_calendar_navigation(app):
+    app.at(WED)
+    await app.write("/start")
+    await app.click("Москва")
+    assert await app.click("Январь 2026") == ""
+    await app.click("▶️")
+    assert app.tg.sent[-1].reply_markup.inline_keyboard[1][1].text == "Февраль 2026"
+    assert "Старт: Вс, 15.02" in await app.click("15")
+    assert (await app.cycle(DRAFT)).start == date(2026, 2, 15)
+    assert "устарела" in await app.press("cal:2026-03")

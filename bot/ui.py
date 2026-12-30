@@ -1,5 +1,6 @@
 """Экраны бота: функции возвращают (текст, клавиатура)."""
 
+from calendar import Calendar
 from datetime import date, timedelta
 from html import escape
 
@@ -9,6 +10,20 @@ from bot import planning as p
 from bot.models import ACTIVE, DAYS, DRAFT, ONCE, Cycle, Goal, Tactic, User
 from bot.service import MAX_GOALS, MAX_TACTICS
 
+MONTH = [
+    "Январь",
+    "Февраль",
+    "Март",
+    "Апрель",
+    "Май",
+    "Июнь",
+    "Июль",
+    "Август",
+    "Сентябрь",
+    "Октябрь",
+    "Ноябрь",
+    "Декабрь",
+]
 DAY = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 TODAY, WEEK, PROGRESS, GOALS, REVIEW, SETTINGS = MENU = [
     "📋 Сегодня",
@@ -53,6 +68,30 @@ def day_date(d: date) -> str:
 def week_span(start: date) -> str:
     """С какого по какой день идут недели цикла: «Чт–Ср»."""
     return f"{DAY[start.weekday()]}–{DAY[(start.weekday() + 6) % 7]}"
+
+
+def calendar_rows(month: date, first: date, last: date) -> list[list]:
+    """Сетка месяца: нажать можно только дни от first до last."""
+    month = min(max(month, first), last).replace(day=1)
+    prev, nxt = month - timedelta(days=1), (month + timedelta(days=31)).replace(day=1)
+    blank = btn(" ", "noop")
+    rows = [
+        [
+            btn("◀️", f"cal:{prev:%Y-%m}") if prev >= first else blank,
+            btn(f"{MONTH[month.month - 1]} {month.year}", "noop"),
+            btn("▶️", f"cal:{nxt:%Y-%m}") if nxt <= last else blank,
+        ],
+        [btn(name, "noop") for name in DAY],
+    ]
+    for week in Calendar().monthdatescalendar(month.year, month.month):
+        if any(d.month == month.month and first <= d <= last for d in week):
+            rows.append(
+                [
+                    btn(str(d.day), f"start:{d}") if d.month == month.month and first <= d <= last else blank
+                    for d in week
+                ]
+            )
+    return rows
 
 
 def pct(stat: p.Stat) -> str:
