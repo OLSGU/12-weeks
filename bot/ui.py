@@ -7,7 +7,7 @@ from html import escape
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 
 from bot import planning as p
-from bot.method import PAGES
+from bot.method import GOAL_RULES, PAGES
 from bot.models import ACTIVE, DAYS, DRAFT, ONCE, Cycle, Goal, Tactic, User
 from bot.service import MAX_GOALS, MAX_TACTICS
 
@@ -116,7 +116,10 @@ def metric(g: Goal) -> str:
     return f"{num(p.current_value(g))} → {num(g.target_value)} {escape(g.unit)}".strip()
 
 
-METHOD_KB = kb([btn("📖 О методике", "method")])
+METHOD_KB = kb([btn("📖 О методике", "method:open:0")])
+
+
+RULES = btn("🎯 Правила постановки целей", f"method:open:{GOAL_RULES}")
 
 
 def method_view(page: int):

@@ -110,7 +110,7 @@ async def ask_goal(event, state: FSMContext, first=False):
             f"Теперь цели. Их может быть от 1 до {service.MAX_GOALS}: меньше целей — больше шансов дойти.\n\n"
             + text
         )
-    await say(event, text, None if first else ui.CANCEL)
+    await say(event, text, ui.kb([ui.RULES], [] if first else [ui.btn("✖️ Отмена", "cancel")]))
 
 
 def carry_view(old, selected: list[int]):

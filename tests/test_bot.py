@@ -436,3 +436,9 @@ async def test_method_pages_do_not_interrupt_setup(app):
     assert "Когда начинаем" in await app.write("UTC+3")
     await app.write("/help")
     assert "Суть" in await app.click("О методике")
+    # Правила открываются на шаге цели и не сбивают ввод
+    await app.press(f"start:{MON}")
+    await app.write("Видение")
+    await app.write("Видение 12")
+    assert "Срок — 12 недель" in await app.click("Правила постановки")
+    assert "измерим" in await app.write("Подтянуться 10 раз")

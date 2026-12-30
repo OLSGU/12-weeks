@@ -63,13 +63,9 @@ async def method(message: Message):
 
 @router.callback_query(F.data.startswith("method:"))
 async def method_page(call: CallbackQuery):
-    await show(call, ui.method_view(int(call.data.split(":")[1])))
-
-
-@router.callback_query(F.data == "method")
-async def method_open(call: CallbackQuery):
-    """Из приветствия и справки открываем новым сообщением, чтобы их не затирать."""
-    await say(call, *ui.method_view(0))
+    _, *new, page = call.data.split(":")
+    # Из приветствия и подсказок открываем новым сообщением, чтобы их не затирать
+    await (say(call, *ui.method_view(int(page))) if new else show(call, ui.method_view(int(page))))
 
 
 @router.message(Command("cancel"))
