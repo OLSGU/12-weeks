@@ -1,0 +1,375 @@
+"""Сквозные сценарии: настоящие обработчики и PostgreSQL, вместо Telegram — заглушка.
+
+Нужна пустая тестовая база: TEST_DATABASE_URL=postgresql+asyncpg://user:pass@host/db
+Все таблицы в ней пересоздаются!
+"""
+
+import os
+from datetime import UTC, date, datetime, timedelta
+from html.parser import HTMLParser
+
+import pytest
+from aiogram import Bot
+from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.base import BaseSession
+from aiogram.exceptions import TelegramForbiddenError
+from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendMessage
+from aiogram.types import CallbackQuery, Chat, InlineKeyboardMarkup, Message, Update
+from aiogram.types import User as TgUser
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from bot import clock, scheduler, service, ui
+from bot import planning as p
+from bot.app import build_dispatcher
+from bot.config import Config
+from bot.models import DRAFT, Base, FsmState, User
+
+URL = os.environ.get("TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(not URL, reason="не задан TEST_DATABASE_URL")
+CONFIG = Config("1:x", URL or "", False, frozenset({1, 2}))
+
+
+class CheckHtml(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        assert tag in ("b", "i", "code"), tag
+        self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        assert self.stack.pop() == tag
+
+
+class FakeTelegram(BaseSession):
+    def __init__(self):
+        super().__init__()
+        self.sent, self.alerts, self.forbidden = [], [], False
+
+    async def make_request(self, bot, method, timeout=None):
+        if isinstance(method, AnswerCallbackQuery):
+            self.alerts.append(method.text)
+            return True
+        assert isinstance(method, SendMessage | EditMessageText), method
+        if self.forbidden:
+            raise TelegramForbiddenError(method=method, message="blocked")
+        assert method.text and len(method.text) <= 4096
+        checker = CheckHtml()
+        checker.feed(method.text)
+        assert not checker.stack
+        if isinstance(method.reply_markup, InlineKeyboardMarkup):
+            for row in method.reply_markup.inline_keyboard:
+                assert row and all(len(b.callback_data.encode()) <= 64 for b in row)
+        self.sent.append(method)
+        return Message(message_id=len(self.sent), date=datetime.now(UTC), chat=Chat(id=1, type="private"))
+
+    async def close(self):
+        pass
+
+    async def stream_content(self, *a, **k):
+        yield b""
+
+
+class Client:
+    """Пользователь: пишет текст и нажимает только те кнопки, которые видел."""
+
+    def __init__(self, dp, bot, sessions, monkeypatch):
+        self.dp, self.bot, self.sessions, self.tg = dp, bot, sessions, bot.session
+        self.monkeypatch, self.n = monkeypatch, 0
+
+    def at(self, d: date, hour=12, minute=0):
+        now = datetime(d.year, d.month, d.day, hour, minute, tzinfo=UTC) - timedelta(hours=3)
+        self.monkeypatch.setattr(clock, "utcnow", lambda: now)
+
+    def message(self, text, uid):
+        chat = Chat(id=uid, type="private")
+        person = TgUser(id=uid, is_bot=False, first_name="A")
+        return Message(message_id=1, date=datetime.now(UTC), chat=chat, from_user=person, text=text)
+
+    async def feed(self, **kw):
+        self.n += 1
+        before = len(self.tg.sent)
+        await self.dp.feed_update(self.bot, Update(update_id=self.n, **kw))
+        new = "\n".join(m.text for m in self.tg.sent[before:])
+        assert "Что-то пошло не так" not in new
+        return new
+
+    async def write(self, text, uid=1):
+        return await self.feed(message=self.message(text, uid))
+
+    async def press(self, data, uid=1):
+        person = TgUser(id=uid, is_bot=False, first_name="A")
+        call = CallbackQuery(
+            id="1", from_user=person, chat_instance="1", data=data, message=self.message("x", uid)
+        )
+        return await self.feed(callback_query=call)
+
+    async def click(self, label, uid=1):
+        for m in reversed(self.tg.sent):
+            if isinstance(m.reply_markup, InlineKeyboardMarkup):
+                for row in m.reply_markup.inline_keyboard:
+                    for b in row:
+                        if label in b.text:
+                            return await self.press(b.callback_data, uid)
+        raise AssertionError(f"нет кнопки {label!r}")
+
+    async def cycle(self, *statuses, uid=1):
+        async with self.sessions() as s:
+            return await service.get_cycle(s, uid, *statuses)
+
+    async def tick(self):
+        before = len(self.tg.sent)
+        await scheduler.tick(self.bot, self.sessions, CONFIG)
+        return [m.text for m in self.tg.sent[before:]]
+
+
+@pytest.fixture
+async def app(monkeypatch):
+    engine = create_async_engine(URL, poolclass=NullPool)
+    async with engine.begin() as c:
+        await c.run_sync(Base.metadata.drop_all)
+        await c.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    # Обработчики — глобальные объекты модулей, в тестах отвязываем их от прошлого диспетчера
+    from bot.handlers import goals, menu, review, settings, setup
+
+    for r in (menu.router, menu.fallback, setup.router, goals.router, review.router, settings.router):
+        r._parent_router = None
+    bot = Bot("1:x", session=FakeTelegram(), default=DefaultBotProperties(parse_mode="HTML"))
+    yield Client(build_dispatcher(sessions, CONFIG), bot, sessions, monkeypatch)
+    await engine.dispose()
+
+
+WED = date(2026, 1, 7)
+MON = date(2026, 1, 12)
+
+
+async def setup_cycle(app, uid=1):
+    app.at(WED)
+    assert "часовой пояс" in await app.write("/start", uid)
+    assert "Когда начинаем" in await app.click("Москва", uid)
+    assert "Долгосрочное" in await app.click("Пн, 12.01", uid)
+    assert "12 недель" in await app.write("Здоровье <и> свобода & покой", uid)
+    assert "название цели" in await app.write("Быть в форме", uid)
+    assert "измерим" in await app.write("Похудеть <b>", uid)
+    assert "Не разобрал" in await app.write("много", uid)
+    assert "Какое действие" in await app.write("82 77 кг", uid)
+    await app.write("Тренировка", uid)
+    await app.click("По дням недели", uid)
+    await app.click("Пн", uid)
+    await app.click("Ср", uid)
+    assert "Пн, Ср" in await app.click("Готово", uid)
+    await app.click("Добавить действие", uid)
+    await app.write("Бег", uid)
+    await app.click("Несколько раз", uid)
+    assert "2 р. в неделю" in await app.click("2", uid)
+    await app.click("К целям", uid)
+    assert "Цикл запущен" in await app.click("Запустить", uid)
+
+
+async def test_full_cycle(app):
+    await setup_cycle(app)
+    assert "начнётся 12.01" in await app.write(ui.TODAY)
+    assert "Первый обзор" in await app.write(ui.REVIEW)
+    assert "начнётся" in await app.write(ui.PROGRESS)
+    assert await app.tick() == []
+
+    # Понедельник: утро, отметки, вечернее напоминание
+    app.at(MON, 7, 59)
+    assert await app.tick() == []
+    app.at(MON, 8, 0)
+    [text] = await app.tick()
+    assert "Доброе утро" in text and "Тренировка" in text and "0 из 2 за неделю" in text
+    assert await app.tick() == []
+    app.at(MON, 21, 0)
+    assert "неотмеченные" in (await app.tick())[0]
+    text = await app.click("Тренировка")
+    assert "✅ Тренировка" in text and "25% (1 из 4)" in text
+    assert "▫️ Тренировка" in await app.click("✅ Тренировка")
+    await app.click("Тренировка")
+
+    # Вторник: вчерашнее можно посмотреть и отметить, вечером не беспокоим
+    app.at(MON + timedelta(days=1), 21, 0)
+    assert await app.tick() == []
+    await app.write(ui.TODAY)
+    assert "Пн, 12.01" in await app.click("◀️ Пн")
+    assert "2 из 4" in await app.click("Бег")
+
+    # Воскресенье: обзор
+    app.at(MON + timedelta(days=6), 19, 0)
+    [text] = await app.tick()
+    assert "Неделя 1 заканчивается" in text
+    assert "Обзор недели 1" in await app.click("Начать обзор")
+    await app.write("Начал")
+    await app.write("Лень")
+    assert "Похудеть" in await app.write("Раньше вставать")
+    text = await app.write("80,5")
+    assert "План на неделю 2" in text and "Тренировка" in text
+
+    # План после обзора меняется со следующей недели
+    assert "с недели 2" in await app.click("Изменить план")
+    await app.click("Похудеть")
+    await app.click("Добавить действие")
+    await app.write("Купить весы")
+    await app.click("Один раз")
+    assert "неделя 2" in await app.click("2")
+    cycle = await app.cycle()
+    assert p.week_stat(cycle, 1) == p.Stat(2, 4) and p.week_stat(cycle, 2) == p.Stat(0, 5)
+    text = await app.write(ui.PROGRESS)
+    assert "50%" in text and "30%" in text
+    assert "Помешало: Лень" in await app.write(ui.WEEK)
+
+    # 13-я неделя: итоги один раз, обзор 12-й, новый цикл с переносом цели
+    app.at(MON + timedelta(days=84), 8, 0)
+    [text] = await app.tick()
+    assert "подводим итоги" in text
+    assert await app.tick() == []
+    assert "больше не меняется" in await app.write(ui.GOALS)
+    await app.write(ui.TODAY)
+    await app.click("Обзор 12-й")
+    for answer in ("а", "б", "в"):
+        await app.write(answer)
+    assert "подводим итоги" in await app.click("Без изменений")
+    await app.click("Записать выводы")
+    assert "Меньше <целей>".replace("<", "&lt;").replace(">", "&gt;") in await app.write("Меньше <целей>")
+    assert "Когда начинаем" in await app.click("новый цикл")
+    await app.click("Сегодня")
+    await app.click("Оставить прежнее")
+    assert "незавершённые" in await app.click("Оставить прежнее")
+    await app.click("Похудеть")
+    text = await app.click("Дальше")
+    assert "80,5 → 77 кг" in text and "Бег" in text and "весы" not in text
+    assert "Цикл запущен" in await app.click("Запустить")
+    assert (await app.cycle()).start == MON + timedelta(days=84)
+    assert "неделя 1 из 12" in await app.write(ui.TODAY)
+
+
+async def test_access_and_isolation(app):
+    app.at(WED)
+    assert "ID: 99" in await app.write("/start", uid=99)
+    assert await app.press("wipe2", uid=99) == ""
+    assert "ID: 99" in app.tg.alerts[-1]
+    await setup_cycle(app, 1)
+    await setup_cycle(app, 2)
+    app.at(MON)
+    mine, other = await app.cycle(uid=1), await app.cycle(uid=2)
+    t = mine.tactics[0]
+    assert "уже нельзя" in await app.press(f"mark:{t.id}:{MON}:1", uid=2)
+    assert "устарела" in await app.press(f"goaldel2:{mine.goals[0].id}", uid=2)
+    assert "устарела" in await app.press(f"tacdel2:{t.id}", uid=2)
+    assert p.week_stat(await app.cycle(uid=1), 1) == p.Stat(0, 4)
+
+    # Удаление данных не задевает другого пользователя
+    await app.write(ui.SETTINGS, 1)
+    await app.click("Удалить все", 1)
+    assert "удалены" in await app.click("Удалить навсегда", 1)
+    assert await app.cycle(uid=1) is None and (await app.cycle(uid=2)).id == other.id
+    async with app.sessions() as s:
+        assert await s.scalar(select(func.count()).select_from(User)) == 1
+        assert await s.scalar(select(func.count()).select_from(FsmState)) == 0
+
+
+async def test_pause_blocked_and_downtime(app):
+    await setup_cycle(app)
+    app.at(MON, 12, 0)  # бот был выключен утром: опоздавший план не шлём
+    assert await app.tick() == []
+    await app.write(ui.SETTINGS)
+    assert "на паузе" in await app.click("Пауза")
+    app.at(MON + timedelta(days=1), 8)
+    assert await app.tick() == []
+    assert "включены" in await app.click("Снять с паузы")
+    assert len(await app.tick()) == 1
+    # Новое время, которое сегодня уже прошло, начинает действовать завтра
+    app.at(MON + timedelta(days=2), 7)
+    await app.click("Утро")
+    assert "06:30" in await app.write("6:30")
+    assert await app.tick() == []
+    app.at(MON + timedelta(days=3), 6, 30)
+    app.tg.forbidden = True
+    assert await app.tick() == []
+    app.tg.forbidden = False
+    app.at(MON + timedelta(days=4), 6, 30)
+    assert await app.tick() == []  # пользователь заблокировал бота
+    await app.write(ui.TODAY)
+    assert len(await app.tick()) == 1
+
+
+async def test_edit_plan(app):
+    await setup_cycle(app)
+    app.at(MON + timedelta(days=7))
+    await app.write(ui.GOALS)
+    await app.click("Похудеть")
+    await app.click("✏️ Тренировка")
+    await app.click("Расписание")
+    await app.click("По дням недели")
+    assert "ежедневно" in await app.click("Каждый день") or "ежедневно" in await app.click("Готово")
+    cycle = await app.cycle()
+    assert [p.week_stat(cycle, w).planned for w in (1, 2)] == [4, 9]
+    await app.click("✏️ Бег")
+    await app.click("Удалить")
+    assert "Бег" not in await app.click("Удалить")
+    cycle = await app.cycle()
+    assert [p.week_stat(cycle, w).planned for w in (1, 2)] == [4, 7]
+    assert "единственная" in await app.click("Удалить цель")
+    await app.click("Обновить текущее")
+    assert "сейчас и цель: 79 → 77 кг" in await app.write("79")
+    # Меню прерывает незаконченный ввод
+    await app.click("Название")
+    await app.write(ui.TODAY)
+    assert "Не понял" in await app.write("случайный текст")
+    await app.write(ui.SETTINGS)
+    await app.click("Завершить цикл")
+    assert "завершён" in await app.click("Завершить")
+    assert "Прошлый цикл" in await app.write(ui.PROGRESS)
+    assert "нет активного" in await app.write(ui.TODAY)
+
+
+async def test_unfinished_setup_survives_restart_and_delay(app):
+    app.at(WED)
+    await app.write("/start")
+    await app.click("Москва")
+    assert "Нужен понедельник" in await app.write("13.01")
+    await app.write("12.01")
+    assert "нет плана" not in await app.write("Видение")
+    assert "прервёмся" in await app.write("/cancel")
+    assert "12 недель" in await app.write("/start")
+    await app.write("Видение 12")
+    await app.write("Цель")
+    await app.click("В процентах")
+    await app.click("Отмена")
+    assert "пока нет плана" in await app.click("Запустить")
+    await app.click("Цель")
+    await app.click("Добавить действие")
+    await app.write("Дело")
+    await app.click("Несколько раз")
+    await app.click("1")
+    await app.write("/start")
+    app.at(MON + timedelta(days=3))  # понедельник прошёл — старт переносится
+    await app.click("Запустить")
+    assert (await app.cycle()).start == MON + timedelta(days=7)
+    assert await app.cycle(DRAFT) is None
+
+
+async def test_longest_plan_fits_into_message(app):
+    app.at(WED)
+    await setup_cycle(app)
+    async with app.sessions.begin() as s:
+        c = await service.get_cycle(s, 1)
+        from bot.models import WEEKLY, Goal
+
+        c.goals.clear()
+        for _ in range(service.MAX_GOALS):
+            g = Goal(
+                title="Ц" * 80, unit="е" * 32, start_value=0, target_value=1e9, tactics=[], measurements=[]
+            )
+            c.goals.append(g)
+            for _ in range(service.MAX_TACTICS):
+                service.save_schedule(c, g, None, "Д" * 80, WED, WEEKLY, 3)
+        service.save_review(c, 1, "о" * 400, "о" * 400, "о" * 400)
+        c.vision_12 = "в" * 1000
+    app.at(MON)
+    for screen in (ui.TODAY, ui.WEEK, ui.PROGRESS, ui.GOALS):
+        assert await app.write(screen)

@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bot
+      POSTGRES_DB: bot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Заполните POSTGRES_PASSWORD в .env}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bot -d bot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bot:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?Заполните BOT_TOKEN в .env}
+      ACCESS_MODE: ${ACCESS_MODE:-allowlist}
+      ALLOWED_IDS: ${ALLOWED_IDS:-}
+      DATABASE_URL: postgresql+asyncpg://bot:${POSTGRES_PASSWORD}@db:5432/bot
+
+volumes:
+  db_data:
