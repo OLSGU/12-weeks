@@ -12,7 +12,7 @@
 git clone https://github.com/OLSGU/12-weeks.git
 cd 12-weeks
 cp .env.example .env
-nano .env        # BOT_TOKEN и POSTGRES_PASSWORD
+nano .env        # BOT_TOKEN, POSTGRES_PASSWORD и TELEGRAM_PROXY
 docker compose up -d --build
 docker compose logs -f bot
 ```
@@ -25,6 +25,16 @@ docker compose logs -f bot
 в репозиторий он не попадает. Одновременно должен работать один экземпляр бота.
 
 **Пароль базы** задаётся при первом запуске. Если поменять его в `.env` позже, бот не подключится к базе.
+
+### Прокси для Telegram
+
+Адрес задаёт `TELEGRAM_PROXY` в `.env`. Поддерживаются `socks5://`, `socks4://` и `http://`.
+В `.env.example` указан прокси на самом сервере: `socks5://host.docker.internal:1081`.
+Если прокси не нужен, оставьте значение пустым.
+
+Прокси на сервере должен принимать подключения из Docker, а не только с `127.0.0.1`: пусть слушает
+адрес `docker0` (обычно `172.17.0.1`). Не открывайте порт 1081 в интернет. Если на сервере включён
+файрвол, разрешите подключения к этому порту из сетей Docker.
 
 ### Обновление
 

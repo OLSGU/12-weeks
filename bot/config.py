@@ -8,6 +8,7 @@ class Config:
     database_url: str
     open_access: bool
     allowed_ids: frozenset[int]
+    proxy: str | None = None
 
     def is_allowed(self, user_id: int) -> bool:
         return self.open_access or user_id in self.allowed_ids
@@ -25,4 +26,8 @@ def load_config() -> Config:
         ids = frozenset(int(x) for x in os.environ.get("ALLOWED_IDS", "").replace(",", " ").split())
     except ValueError:
         raise SystemExit("ALLOWED_IDS: нужны числовые Telegram ID через запятую") from None
-    return Config(token, url, mode == "open", ids)
+    proxy = os.environ.get("TELEGRAM_PROXY", "").strip() or None
+    # Сам адрес не печатаем: в нём может быть пароль
+    if proxy and not proxy.startswith(("socks5://", "socks4://", "http://")):
+        raise SystemExit("TELEGRAM_PROXY должен начинаться с socks5://, socks4:// или http://")
+    return Config(token, url, mode == "open", ids, proxy)

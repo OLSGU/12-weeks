@@ -3,6 +3,7 @@ import logging
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.types import BotCommand
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -18,7 +19,8 @@ async def main() -> None:
         logging.warning("ALLOWED_IDS пуст: бот никому не доступен. Напишите ему /start, чтобы узнать свой ID")
     engine = create_async_engine(config.database_url, pool_pre_ping=True)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    bot = Bot(config.token, default=DefaultBotProperties(parse_mode="HTML"))
+    session = AiohttpSession(proxy=config.proxy)
+    bot = Bot(config.token, session=session, default=DefaultBotProperties(parse_mode="HTML"))
     dp = build_dispatcher(sessions, config)
     await bot.set_my_commands(
         [
