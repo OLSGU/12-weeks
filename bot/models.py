@@ -1,6 +1,6 @@
 from datetime import date, time
 
-from sqlalchemy import JSON, BigInteger, Date, Float, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Date, Float, ForeignKey, String, Text, UniqueConstraint, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 DRAFT, ACTIVE, FINISHED = "draft", "active", "finished"
@@ -29,6 +29,7 @@ class User(Base):
     last_evening: Mapped[date | None]
     last_review: Mapped[date | None]
     blocked: Mapped[bool] = mapped_column(default=False)
+    support: Mapped[bool] = mapped_column(default=True, server_default=true())
     pauses: Mapped[list["Pause"]] = children("Pause.id")
 
     @property

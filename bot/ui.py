@@ -305,7 +305,9 @@ def settings_view(user: User, cycle: Cycle | None):
         f"План на день: {user.morning_at:%H:%M}\n"
         f"Вечернее напоминание: {user.evening_at:%H:%M}\n"
         f"Обзор в последний день недели: {user.review_at:%H:%M}\n"
-        f"Напоминания: {'⏸ на паузе' if user.paused else 'включены'}\n\n"
+        f"Напоминания: {'⏸ на паузе' if user.paused else 'включены'}\n"
+        f"Поддержка: {'включена' if user.support else 'выключена'}\n\n"
+        "Поддержка — это ваше видение в первый день недели и короткие фразы по ситуации.\n"
         "Пауза отключает сообщения бота, но не сдвигает 12 недель. "
         "Неделя, целиком прошедшая на паузе, не входит в средний процент."
     )
@@ -314,6 +316,7 @@ def settings_view(user: User, cycle: Cycle | None):
         [btn("🌍 Часовой пояс", "tzask")],
         [btn("▶️ Снять с паузы", "resume") if user.paused else btn("⏸ Пауза", "pause")],
     ]
+    rows.append([btn("💬 Выключить поддержку" if user.support else "💬 Включить поддержку", "support")])
     if cycle and cycle.status == ACTIVE:
         rows.append([btn("🌅 Видение", "vision"), btn("🏁 Завершить цикл", "finish")])
     rows.append([btn("🗑 Удалить все мои данные", "wipe")])

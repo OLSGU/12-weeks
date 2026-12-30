@@ -6,7 +6,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from bot import planning as p
-from bot import service, ui
+from bot import service, support, ui
 from bot.clock import today
 from bot.handlers.common import active_cycle, plan_cycle, say, show, stale
 from bot.handlers.review import open_review
@@ -112,10 +112,14 @@ async def mark(call: CallbackQuery, s, user):
     if not (cycle := await active_cycle(call, s, user)):
         return
     day_ = date.fromisoformat(day_)
+    note = support.comeback_note(user, cycle, today(user)) if done == "1" else ""
     if not service.set_mark(cycle, int(tactic_id), day_, done == "1", today(user)):
         await say(call, "Отметить это уже нельзя: неделя закрыта или план изменился. Вот актуальный список.")
+        note = ""
     await s.flush()
     await send_day(call, s, user, day_)
+    if note:
+        await say(call, note)
 
 
 @router.message(F.text == ui.WEEK)

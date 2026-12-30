@@ -3,7 +3,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from bot import planning as p
-from bot import service, ui
+from bot import service, support, ui
 from bot.clock import today
 from bot.handlers.common import LONG_TEXT, REVIEW_TEXT, Ask, active_cycle, find_goal, read_text, say, show
 from bot.parsing import parse_number
@@ -103,13 +103,20 @@ async def ask_value(event, state: FSMContext, cycle, user):
         return
     await state.clear()
     week = data["week"]
+    note = support.review_note(user, cycle, week)
     if week >= p.WEEKS:
         if p.week_no(cycle, today(user)) > p.WEEKS:
             await say(event, *ui.final_view(cycle, user.pauses, today(user)))
         else:
-            await say(event, "Последняя неделя закрыта! Завтра подведём итоги всего цикла.")
+            await say(
+                event,
+                "\n\n".join(
+                    x for x in (note, "Последняя неделя закрыта! Завтра подведём итоги всего цикла.") if x
+                ),
+            )
         return
-    text = [f"Обзор сохранён. <b>План на неделю {week + 1}</b>, с {ui.dm(p.week_start(cycle, week + 1))}:"]
+    text = [note, ""] if note else []
+    text += [f"Обзор сохранён. <b>План на неделю {week + 1}</b>, с {ui.dm(p.week_start(cycle, week + 1))}:"]
     text += ui.week_lines(cycle, week + 1)
     text += ["", "Если план стоит поправить или добавить разовые действия, сделайте это сейчас."]
     await say(event, "\n".join(text), ui.kb([ui.btn("🎯 Изменить план", "goals")]))

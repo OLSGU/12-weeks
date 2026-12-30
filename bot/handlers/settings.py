@@ -52,6 +52,12 @@ async def pause(call: CallbackQuery, s, user):
     await refresh(call, s, user)
 
 
+@router.callback_query(F.data == "support")
+async def support(call: CallbackQuery, s, user):
+    user.support = not user.support
+    await refresh(call, s, user)
+
+
 @router.callback_query(F.data == "finish")
 async def finish(call: CallbackQuery, s, user):
     if await active_cycle(call, s, user):

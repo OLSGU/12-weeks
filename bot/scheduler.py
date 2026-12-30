@@ -7,7 +7,7 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 from sqlalchemy import select
 
 from bot import planning as p
-from bot import service, ui
+from bot import service, support, ui
 from bot.clock import local_now
 from bot.config import Config
 from bot.models import ACTIVE, Cycle, User
@@ -35,7 +35,9 @@ def due_views(user: User, cycle: Cycle, now: datetime) -> list:
         return views
     if is_due(now, user.morning_at, user.last_morning):
         user.last_morning = today
-        views.append(ui.day_view(cycle, today, today, "☀️ Доброе утро! План на день:\n"))
+        note = support.morning_note(user, cycle, today)
+        header = f"☀️ Доброе утро!\n\n{note}\n" if note else "☀️ Доброе утро! План на день:\n"
+        views.append(ui.day_view(cycle, today, today, header))
     if p.day_index(cycle, today) == 6 and is_due(now, user.review_at, user.last_review):
         user.last_review = today
         if not any(r.week == week for r in cycle.reviews):

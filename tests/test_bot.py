@@ -442,3 +442,26 @@ async def test_method_pages_do_not_interrupt_setup(app):
     await app.write("Видение 12")
     assert "Срок — 12 недель" in await app.click("Правила постановки")
     assert "измерим" in await app.write("Подтянуться 10 раз")
+
+
+async def test_support_messages_and_switch(app):
+    await setup_cycle(app)
+    app.at(MON, 8)
+    [text] = await app.tick()
+    assert "Ради чего всё это" in text and "свобода &amp; покой" in text and "Тренировка" in text
+    app.at(MON + timedelta(days=4), 8)
+    [text] = await app.tick()
+    assert "Ради чего" not in text
+    assert "Вы вернулись" in await app.click("Бег")
+    app.at(MON + timedelta(days=6), 19)
+    await app.write(ui.REVIEW)
+    for answer in ("а", "б", "в"):
+        await app.write(answer)
+    assert "Одна неделя цикл не решает" in await app.click("Без изменений")
+    await app.write(ui.SETTINGS)
+    assert "Поддержка: выключена" in await app.click("Выключить поддержку")
+    app.at(MON + timedelta(days=7), 8)
+    assert "К чему идём" not in (await app.tick())[0]
+    assert "Поддержка: включена" in await app.press("support")
+    app.at(MON + timedelta(days=42), 8)
+    assert "Половина пути" in (await app.tick())[0]

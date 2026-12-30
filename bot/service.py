@@ -27,7 +27,7 @@ MAX_TACTICS = 7
 async def get_user(s, user_id: int) -> User:
     user = await s.get(User, user_id)
     if user is None:
-        user = User(id=user_id, pauses=[])
+        user = User(id=user_id, support=True, pauses=[])
         s.add(user)
         await s.flush()
     return user
