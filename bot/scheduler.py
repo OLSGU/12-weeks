@@ -36,7 +36,7 @@ def due_views(user: User, cycle: Cycle, now: datetime) -> list:
     if is_due(now, user.morning_at, user.last_morning):
         user.last_morning = today
         views.append(ui.day_view(cycle, today, today, "☀️ Доброе утро! План на день:\n"))
-    if today.weekday() == 6 and is_due(now, user.review_at, user.last_review):
+    if p.day_index(cycle, today) == 6 and is_due(now, user.review_at, user.last_review):
         user.last_review = today
         if not any(r.week == week for r in cycle.reviews):
             text = (

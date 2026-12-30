@@ -33,8 +33,9 @@ def cycle(*tactics, reviews=()):
 def test_week_numbers():
     c = cycle()
     assert [p.week_no(c, day(n)) for n in (-1, 0, 6, 7, 83, 84)] == [0, 1, 1, 2, 12, 13]
-    assert p.next_start(day(0)) == day(0)
-    assert p.next_start(day(1)) == p.next_start(day(6)) == day(7)
+    assert p.next_start(day(0), day(0)) == day(0) and p.next_start(day(9), day(0)) == day(9)
+    assert p.next_start(day(0), day(1)) == p.next_start(day(0), day(7)) == day(7)
+    assert p.next_start(day(3), day(4)) == day(10)
 
 
 def test_weekly_overdoing_does_not_exceed_plan():
@@ -161,3 +162,20 @@ def test_parsing():
     assert parsing.parse_time("24:00") is None
     assert parsing.parse_date("05.01", date(2026, 12, 30)) == date(2027, 1, 5)
     assert parsing.parse_date("31.02", START) is None
+
+
+def test_week_can_start_on_any_day():
+    thursday = date(2026, 1, 8)
+    t = tactic(DAYS, days=[0, 3], since=thursday)  # Пн и Чт
+    t.id = 1
+    c = cycle(t)
+    c.start = thursday
+    monday, wednesday = date(2026, 1, 12), date(2026, 1, 14)
+    assert p.week_no(c, wednesday) == 1 and p.week_no(c, date(2026, 1, 15)) == 2
+    # Во вторник доступен четверг прошлой календарной, но этой же недели цикла
+    assert service.set_mark(c, 1, thursday, True, date(2026, 1, 13))
+    assert service.set_mark(c, 1, monday, True, wednesday)
+    assert not service.set_mark(c, 1, monday, True, date(2026, 1, 15))
+    assert p.week_stat(c, 1) == p.Stat(2, 2)
+    assert p.review_week(c, date(2026, 1, 11)) is None
+    assert p.review_week(c, wednesday) == 1

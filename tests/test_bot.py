@@ -167,12 +167,12 @@ async def setup_cycle(app, uid=1):
     await app.click("Несколько раз", uid)
     assert "2 р. в неделю" in await app.click("2", uid)
     await app.click("К целям", uid)
-    assert "Цикл запущен" in await app.click("Запустить", uid)
+    assert "Пн, 12.01, финиш Вс, 05.04" in await app.click("Запустить", uid)
 
 
 async def test_full_cycle(app):
     await setup_cycle(app)
-    assert "начнётся 12.01" in await app.write(ui.TODAY)
+    assert "начнётся Пн, 12.01" in await app.write(ui.TODAY)
     assert "Первый обзор" in await app.write(ui.REVIEW)
     assert "начнётся" in await app.write(ui.PROGRESS)
     assert await app.tick() == []
@@ -331,7 +331,7 @@ async def test_unfinished_setup_survives_restart_and_delay(app):
     app.at(WED)
     await app.write("/start")
     await app.click("Москва")
-    assert "Нужен понедельник" in await app.write("13.01")
+    assert "Нужна дата" in await app.write("06.01")
     await app.write("12.01")
     assert "нет плана" not in await app.write("Видение")
     assert "прервёмся" in await app.write("/cancel")
@@ -347,7 +347,7 @@ async def test_unfinished_setup_survives_restart_and_delay(app):
     await app.click("Несколько раз")
     await app.click("1")
     await app.write("/start")
-    app.at(MON + timedelta(days=3))  # понедельник прошёл — старт переносится
+    app.at(MON + timedelta(days=3))  # день старта прошёл — берём следующий такой же
     await app.click("Запустить")
     assert (await app.cycle()).start == MON + timedelta(days=7)
     assert await app.cycle(DRAFT) is None
@@ -373,3 +373,38 @@ async def test_longest_plan_fits_into_message(app):
     app.at(MON)
     for screen in (ui.TODAY, ui.WEEK, ui.PROGRESS, ui.GOALS):
         assert await app.write(screen)
+
+
+async def test_start_on_any_day(app):
+    await setup_cycle(app)
+    # До старта дату можно перенести: сначала на среду, потом на четверг
+    await app.write(ui.GOALS)
+    await app.click("Изменить дату")
+    await app.click("Сегодня, Ср")
+    assert (await app.cycle()).start == WED
+    assert "неделя 1 из 12" in await app.write(ui.TODAY)
+    assert "уже идёт" in await app.press("startask")
+
+    await app.press("finish2")
+    await app.click("новый цикл")
+    assert "Недели идут Чт–Ср" in await app.click("Завтра, Чт")
+    await app.click("Оставить прежнее")
+    await app.click("Оставить прежнее")
+    await app.click("Похудеть")
+    assert "Старт: Чт, 08.01" in await app.click("Дальше")
+    await app.click("Изменить дату")
+    assert "Недели идут Пт–Чт" in await app.write("09.01")
+    assert "обзор недели — в её последний день (Чт)" in await app.click("Запустить")
+
+    friday = WED + timedelta(days=2)
+    app.at(friday + timedelta(days=2), 19)  # календарное воскресенье: обзора ещё нет
+    assert await app.tick() == []
+    app.at(friday + timedelta(days=3))
+    await app.write(ui.TODAY)
+    await app.click("◀️ Вс")
+    await app.click("◀️ Сб")
+    text = await app.click("◀️ Пт")
+    assert "Пт, 09.01" in text and "Бег" in text
+    app.at(friday + timedelta(days=6), 19)
+    assert "Неделя 1 заканчивается" in (await app.tick())[0]
+    assert "09.01–15.01" in await app.write(ui.WEEK)

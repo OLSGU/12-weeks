@@ -9,18 +9,21 @@ WEEKS = 12
 TARGET_PERCENT = 85
 
 
-def monday(d: date) -> date:
-    return d - timedelta(days=d.weekday())
-
-
-def next_start(today: date) -> date:
-    """Ближайший понедельник; если сегодня понедельник — сегодня."""
-    return today + timedelta(days=-today.weekday() % 7)
+def next_start(start: date, today: date) -> date:
+    """Та же дата старта, а если она прошла — ближайший такой же день недели."""
+    return start if start >= today else today + timedelta(days=(start - today).days % 7)
 
 
 def week_no(cycle: Cycle, d: date) -> int:
-    """Номер недели цикла. До старта ≤ 0, после окончания ≥ 13."""
+    """Номер недели цикла. До старта ≤ 0, после окончания ≥ 13.
+
+    Неделя цикла начинается в тот день недели, на который выпал старт."""
     return (d - cycle.start).days // 7 + 1
+
+
+def day_index(cycle: Cycle, d: date) -> int:
+    """День недели цикла: 0 — первый, 6 — последний (день обзора)."""
+    return (d - cycle.start).days % 7
 
 
 def week_start(cycle: Cycle, week: int) -> date:
@@ -96,7 +99,7 @@ def day_items(cycle: Cycle, d: date) -> list[DayItem]:
     if not 1 <= week <= WEEKS:
         return []
     items = []
-    days_after = 6 - d.weekday()
+    days_after = 6 - day_index(cycle, d)
     for t in cycle.tactics:
         stat = tactic_stat(cycle, t, week)
         done = any(c.day == d for c in t.completions)
@@ -128,7 +131,7 @@ class Edit:
     """С какого момента действуют правки плана."""
 
     week: int  # первая неделя, которую ещё можно менять
-    monday: date
+    start: date  # первый день этой недели
     since: date  # дата начала для новых действий
 
 
@@ -148,6 +151,6 @@ def editable(goal: Goal, edit: Edit) -> list[Tactic]:
 
 
 def review_week(cycle: Cycle, today: date) -> int | None:
-    """Какую неделю пора подводить: в воскресенье текущую, в другие дни — прошлую."""
-    week = week_no(cycle, today) - (today.weekday() != 6)
+    """Какую неделю пора подводить: в последний день недели текущую, в другие дни — прошлую."""
+    week = week_no(cycle, today) - (day_index(cycle, today) != 6)
     return min(week, WEEKS) if week >= 1 else None

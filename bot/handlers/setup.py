@@ -25,6 +25,20 @@ async def ask_tz(event, state: FSMContext):
     await say(event, text, ui.kb(*ui.grid(buttons, 3)))
 
 
+async def ask_start(event, state: FSMContext, now: date, can_cancel=False):
+    await state.set_state(Ask.start)
+    tomorrow = now + timedelta(days=1)
+    monday = tomorrow + timedelta(days=7 - tomorrow.weekday())
+    options = [("Сегодня, ", now), ("Завтра, ", tomorrow), ("", monday)]
+    rows = [[ui.btn(name + ui.day_date(d), f"start:{d}")] for name, d in options]
+    text = (
+        "📅 <b>Когда начинаем?</b>\n\nПодойдёт любой день. С него будет начинаться и каждая неделя цикла: "
+        "например, при старте в четверг недели идут с четверга по среду, а обзор — по средам.\n\n"
+        "Выберите дату или пришлите свою: <code>ДД.ММ</code>."
+    )
+    await say(event, text, ui.kb(*rows, [ui.btn("✖️ Отмена", "cancel")] if can_cancel else []))
+
+
 async def ask_vision(event, state: FSMContext, long: bool, current: str | None):
     await state.set_state(Ask.vision_long if long else Ask.vision_12)
     if long:
@@ -51,12 +65,7 @@ async def next_step(event, state: FSMContext, s, user):
     now = today(user)
     old = await service.get_cycle(s, user.id, FINISHED)
     if cycle.start is None:
-        await state.set_state(Ask.start)
-        first = p.next_start(now)
-        options = [first, first + timedelta(weeks=1)]
-        buttons = [ui.btn(f"{'Сегодня' if d == now else 'Пн'}, {ui.dm(d)}", f"start:{d}") for d in options]
-        text = "📅 Когда начинаем? Цикл стартует в понедельник. Выберите дату или пришлите свою: <code>ДД.ММ</code>."
-        await say(event, text, ui.kb(buttons))
+        await ask_start(event, state, now)
     elif cycle.vision_long is None:
         await ask_vision(event, state, True, old and old.vision_long)
     elif cycle.vision_12 is None:
@@ -137,14 +146,36 @@ async def tz_text(message: Message, state: FSMContext, s, user):
 
 async def save_start(event, state, s, user, day: date | None):
     now = today(user)
-    cycle = await service.get_cycle(s, user.id, DRAFT)
-    if cycle is None:
+    cycle = await service.get_cycle(s, user.id, DRAFT, ACTIVE)
+    if not start_editable(cycle, now):
+        await state.clear()
         await stale(event)
-    elif day is None or day.weekday() != 0 or not now <= day <= now + timedelta(days=90):
-        await say(event, "Нужен понедельник в ближайшие 90 дней, например " + ui.dm(p.next_start(now)))
+    elif day is None or not now <= day <= now + timedelta(days=90):
+        await say(
+            event, f"Нужна дата в ближайшие 90 дней, например <code>{ui.dm(now + timedelta(days=1))}</code>"
+        )
     else:
-        cycle.start = day
-        await next_step(event, state, s, user)
+        service.set_start(cycle, day)
+        await s.flush()
+        await say(event, f"Старт: {ui.day_date(day)}. Недели идут {ui.week_span(day)}.")
+        if cycle.status == DRAFT:
+            await next_step(event, state, s, user)
+        else:
+            await state.clear()
+            await say(event, *ui.goals_view(cycle, now))
+
+
+def start_editable(cycle, now: date) -> bool:
+    """Дату можно менять, пока цикл не начался."""
+    return cycle is not None and (cycle.status == DRAFT or p.week_no(cycle, now) < 1)
+
+
+@router.callback_query(F.data == "startask")
+async def start_ask(call: CallbackQuery, state: FSMContext, s, user):
+    if start_editable(await service.get_cycle(s, user.id, DRAFT, ACTIVE), today(user)):
+        await ask_start(call, state, today(user), can_cancel=True)
+    else:
+        await say(call, "Цикл уже идёт, дату старта изменить нельзя.")
 
 
 @router.callback_query(Ask.start, F.data.startswith("start:"))
@@ -231,8 +262,8 @@ async def launch(call: CallbackQuery, state: FSMContext, s, user):
     service.activate(cycle, today(user))
     await state.clear()
     text = (
-        f"🚀 Цикл запущен! Старт {ui.dm(cycle.start)}, финиш {ui.dm(cycle.start + timedelta(days=83))}.\n\n"
+        f"🚀 Цикл запущен! Старт {ui.day_date(cycle.start)}, финиш {ui.day_date(cycle.start + timedelta(days=83))}.\n\n"
         f"План на день буду присылать в {user.morning_at:%H:%M}, вечернее напоминание — в {user.evening_at:%H:%M}, "
-        f"обзор недели — в воскресенье в {user.review_at:%H:%M}. Время меняется в настройках. Подробнее: /help"
+        f"обзор недели — в её последний день ({ui.DAY[(cycle.start.weekday() + 6) % 7]}) в {user.review_at:%H:%M}. Время меняется в настройках. Подробнее: /help"
     )
     await say(call, text, ui.MENU_KB)

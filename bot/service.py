@@ -54,11 +54,18 @@ async def start_draft(s, user_id: int) -> Cycle:
 
 
 def activate(cycle: Cycle, today: date) -> None:
-    if cycle.start < today:  # настройка затянулась, понедельник прошёл
-        cycle.start = p.next_start(today)
+    if cycle.start < today:  # настройка затянулась, выбранный день прошёл
+        cycle.start = p.next_start(cycle.start, today)
     for t in cycle.tactics:
         t.since = cycle.start
     cycle.status = ACTIVE
+
+
+def set_start(cycle: Cycle, day: date) -> None:
+    """Сменить дату старта цикла, который ещё не начался."""
+    cycle.start = day
+    for t in cycle.tactics:
+        t.since = day
 
 
 def carry_candidates(old: Cycle | None) -> list[Goal]:
@@ -106,16 +113,16 @@ def save_schedule(
     if tactic is None:
         tactic = Tactic(title=title, since=edit.since, completions=[], **plan)
         goal.tactics.append(tactic)
-    elif tactic.kind == ONCE or tactic.since >= edit.monday:
+    elif tactic.kind == ONCE or tactic.since >= edit.start:
         if tactic.kind == ONCE:
             tactic.since = edit.since
         for name, val in plan.items():
             setattr(tactic, name, val)
     else:
         old = tactic
-        old.until = edit.monday - timedelta(days=1)
-        tactic = Tactic(title=old.title, since=edit.monday, completions=[], **plan)
-        for c in [c for c in old.completions if c.day >= edit.monday]:
+        old.until = edit.start - timedelta(days=1)
+        tactic = Tactic(title=old.title, since=edit.start, completions=[], **plan)
+        for c in [c for c in old.completions if c.day >= edit.start]:
             old.completions.remove(c)
             tactic.completions.append(Completion(day=c.day))
         goal.tactics.append(tactic)
@@ -127,10 +134,10 @@ def remove_tactic(cycle: Cycle, goal: Goal, tactic: Tactic, today: date) -> None
     if tactic.kind == ONCE:
         if tactic.week >= edit.week:
             goal.tactics.remove(tactic)
-    elif tactic.since >= edit.monday:
+    elif tactic.since >= edit.start:
         goal.tactics.remove(tactic)
     else:
-        tactic.until = edit.monday - timedelta(days=1)
+        tactic.until = edit.start - timedelta(days=1)
 
 
 def remove_goal(cycle: Cycle, goal: Goal, today: date) -> None:
@@ -144,7 +151,7 @@ def remove_goal(cycle: Cycle, goal: Goal, today: date) -> None:
 
 def set_mark(cycle: Cycle, tactic_id: int, day: date, done: bool, today: date) -> bool:
     """Отметить действие. Разрешены только дни текущей недели не позже сегодняшнего."""
-    if not p.monday(today) <= day <= today:
+    if day > today or p.week_no(cycle, day) != p.week_no(cycle, today):
         return False
     item = next((i for i in p.day_items(cycle, day) if i.tactic.id == tactic_id), None)
     if item is None:

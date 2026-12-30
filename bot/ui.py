@@ -46,6 +46,15 @@ def dm(d: date) -> str:
     return d.strftime("%d.%m")
 
 
+def day_date(d: date) -> str:
+    return f"{DAY[d.weekday()]}, {dm(d)}"
+
+
+def week_span(start: date) -> str:
+    """С какого по какой день идут недели цикла: «Чт–Ср»."""
+    return f"{DAY[start.weekday()]}–{DAY[(start.weekday() + 6) % 7]}"
+
+
 def pct(stat: p.Stat) -> str:
     return "нет плана" if stat.percent is None else f"{stat.percent}% ({stat.done} из {stat.planned})"
 
@@ -70,7 +79,7 @@ def metric(g: Goal) -> str:
 def day_view(cycle: Cycle, d: date, today: date, header: str = ""):
     week = p.week_no(cycle, d)
     if week < 1:
-        text = f"Цикл начнётся {dm(cycle.start)}, в понедельник. Пока можно уточнить цели и действия."
+        text = f"Цикл начнётся {day_date(cycle.start)}. Пока можно уточнить цели и действия."
         return text, kb([btn("🎯 Цели и действия", "goals")])
     items = p.day_items(cycle, d)
     title = "Сегодня" if d == today else DAY[d.weekday()]
@@ -90,10 +99,10 @@ def day_view(cycle: Cycle, d: date, today: date, header: str = ""):
         rows.append([btn(f"{'✅' if i.done else '▫️'} {i.tactic.title}", data)])
     lines += ["", f"За неделю: {pct(p.week_stat(cycle, week))}"]
     nav = []
-    if d.weekday() > 0:
+    if p.day_index(cycle, d) > 0:
         prev = d - timedelta(days=1)
         nav.append(btn(f"◀️ {DAY[prev.weekday()]}", f"day:{prev.isoformat()}"))
-    if d < today and d.weekday() < 6:
+    if d < today and p.day_index(cycle, d) < 6:
         nxt = d + timedelta(days=1)
         nav.append(btn(f"{DAY[nxt.weekday()]} ▶️", f"day:{nxt.isoformat()}"))
     return "\n".join(lines), kb(*rows, nav)
@@ -180,6 +189,10 @@ def final_view(cycle: Cycle, pauses, today: date):
 def goals_view(cycle: Cycle, today: date):
     edit = p.edit_point(cycle, today)
     lines = ["🎯 <b>Цели и действия</b>"]
+    not_started = cycle.status == DRAFT or p.week_no(cycle, today) < 1
+    if not_started:
+        start = p.next_start(cycle.start, today)
+        lines += ["", f"Старт: {day_date(start)}. Недели идут {week_span(start)}."]
     if cycle.vision_12:
         vision = cycle.vision_12
         lines += ["", f"<i>{escape(vision[:300])}{'…' if len(vision) > 300 else ''}</i>"]
@@ -193,12 +206,14 @@ def goals_view(cycle: Cycle, today: date):
         rows.append([btn(f"🎯 {g.title}", f"goal:{g.id}")])
     if len(cycle.open_goals) < MAX_GOALS:
         rows.append([btn("➕ Добавить цель", "goaladd")])
+    if not_started:
+        rows.append([btn("📅 Изменить дату старта", "startask")])
     if cycle.status == DRAFT:
         lines += [
             "",
             "Чтобы изменить цель или добавить действия, нажмите на неё. Когда всё готово, запускайте.",
         ]
-        rows.append([btn(f"🚀 Запустить цикл с {dm(max(cycle.start, p.next_start(today)))}", "launch")])
+        rows.append([btn(f"🚀 Запустить цикл с {dm(start)}", "launch")])
     elif edit.week <= p.WEEKS and p.week_no(cycle, today) >= 1:
         lines += ["", f"Изменения действуют с недели {edit.week}, прошлые проценты не меняются."]
     return "\n".join(lines), kb(*rows)
@@ -236,7 +251,7 @@ def settings_view(user: User, cycle: Cycle | None):
         f"Часовой пояс: {escape(user.tz or 'не выбран')}\n"
         f"План на день: {user.morning_at:%H:%M}\n"
         f"Вечернее напоминание: {user.evening_at:%H:%M}\n"
-        f"Воскресный обзор: {user.review_at:%H:%M}\n"
+        f"Обзор в последний день недели: {user.review_at:%H:%M}\n"
         f"Напоминания: {'⏸ на паузе' if user.paused else 'включены'}\n\n"
         "Пауза отключает сообщения бота, но не сдвигает 12 недель. "
         "Неделя, целиком прошедшая на паузе, не входит в средний процент."

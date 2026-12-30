@@ -9,7 +9,7 @@ from bot.handlers.setup import ask_tz
 from bot.parsing import parse_time
 
 router = Router()
-TIMES = {"morning": "плана на день", "evening": "вечернего напоминания", "review": "воскресного обзора"}
+TIMES = {"morning": "плана на день", "evening": "вечернего напоминания", "review": "обзора недели"}
 
 
 async def refresh(event, s, user):

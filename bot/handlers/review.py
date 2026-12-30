@@ -17,7 +17,9 @@ async def open_review(event, state: FSMContext, cycle, user):
     week = p.review_week(cycle, now)
     if week is None:
         first = p.week_days(cycle, 1)[-1]
-        await say(event, f"Первый обзор — в воскресенье, {ui.dm(first)}. Тогда неделю и подведём.")
+        await say(
+            event, f"Первый обзор — {ui.day_date(first)}, в последний день недели. Тогда неделю и подведём."
+        )
         return
     if any(r.week == week for r in cycle.reviews):
         text = f"Обзор недели {week} уже пройден. Можно посмотреть его или пройти заново."
