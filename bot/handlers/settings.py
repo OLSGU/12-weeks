@@ -69,7 +69,7 @@ async def finish(call: CallbackQuery, s, user):
 async def finish_yes(call: CallbackQuery, state: FSMContext, s, user):
     if cycle := await active_cycle(call, s, user):
         await state.clear()
-        service.finish(cycle)
+        service.finish(cycle, today(user))
         await show(call, ("Цикл завершён.", ui.kb([ui.btn("🚀 Начать новый цикл", "newcycle")])))
 
 

@@ -7,7 +7,7 @@ from aiogram.types import CallbackQuery, Message
 
 from bot import planning as p
 from bot import service, support, ui
-from bot.clock import today
+from bot.clock import local_now, today
 from bot.handlers.common import active_cycle, plan_cycle, say, show, stale
 from bot.handlers.review import open_review
 from bot.handlers.setup import next_step
@@ -26,7 +26,8 @@ HELP = (
     "📈 Прогресс — проценты и движение к целям.\n"
     "🎯 Цели и действия — изменить план.\n"
     "📝 Обзор недели — подвести итоги, с последнего дня недели.\n"
-    "⚙️ Настройки — время сообщений, пауза, удаление данных.\n\n"
+    "📚 /history — прошлые циклы, обзоры и выводы.\n"
+    "⚙️ Настройки — время сообщений, пауза, выгрузка и удаление данных.\n\n"
     "Неделя начинается в тот день, на который выпал старт цикла: начали в четверг — "
     "значит, недели идут с четверга по среду.\n\n"
     "/cancel прерывает любой ввод."
@@ -91,7 +92,8 @@ async def send_day(event, s, user, day: date | None = None):
         return
     if day is None or day > now or p.week_no(cycle, day) != p.week_no(cycle, now):
         day = now
-    await show(event, ui.day_view(cycle, day, now))
+    snooze = day == now and local_now(user).time() >= user.evening_at and p.has_urgent(cycle, now)
+    await show(event, ui.day_view(cycle, day, now, snooze=snooze))
 
 
 @router.message(Command("today"))
@@ -127,13 +129,13 @@ async def week_menu(message: Message, state: FSMContext, s, user):
     await state.clear()
     if cycle := await active_cycle(message, s, user):
         week = min(max(p.week_no(cycle, today(user)), 1), p.WEEKS)
-        await show(message, ui.week_view(cycle, week))
+        await show(message, ui.week_view(cycle, week, p.WEEKS))
 
 
 @router.callback_query(F.data.startswith("week:"))
 async def week_nav(call: CallbackQuery, s, user):
     if cycle := await active_cycle(call, s, user):
-        await show(call, ui.week_view(cycle, min(max(int(call.data[5:]), 1), p.WEEKS)))
+        await show(call, ui.week_view(cycle, min(max(int(call.data[5:]), 1), p.WEEKS), p.WEEKS))
 
 
 @router.message(F.text == ui.PROGRESS)

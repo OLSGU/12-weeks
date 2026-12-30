@@ -129,7 +129,17 @@ def method_view(page: int):
     return f"<b>{title}</b>\n\n{text}", kb(*grid(contents, 2))
 
 
-def day_view(cycle: Cycle, d: date, today: date, header: str = ""):
+def snooze_row() -> list:
+    return [btn("⏰ Через 30 минут", "snooze:30"), btn("⏰ Через час", "snooze:60")]
+
+
+def without_snooze(markup: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup | None:
+    if markup is None:
+        return None
+    return kb(*[r for r in markup.inline_keyboard if not (r[0].callback_data or "").startswith("snooze:")])
+
+
+def day_view(cycle: Cycle, d: date, today: date, header: str = "", snooze: bool = False):
     week = p.week_no(cycle, d)
     if week < 1:
         text = f"Цикл начнётся {day_date(cycle.start)}. Пока можно уточнить цели и действия."
@@ -158,7 +168,7 @@ def day_view(cycle: Cycle, d: date, today: date, header: str = ""):
     if d < today and p.day_index(cycle, d) < 6:
         nxt = d + timedelta(days=1)
         nav.append(btn(f"{DAY[nxt.weekday()]} ▶️", f"day:{nxt.isoformat()}"))
-    return "\n".join(lines), kb(*rows, nav)
+    return "\n".join(lines), kb(*rows, nav, snooze_row() if snooze else [])
 
 
 def week_lines(cycle: Cycle, week: int) -> list[str]:
@@ -174,7 +184,9 @@ def week_lines(cycle: Cycle, week: int) -> list[str]:
     return lines or ["", "Действий на эту неделю нет."]
 
 
-def week_view(cycle: Cycle, week: int):
+def week_view(cycle: Cycle, week: int, last: int, past: bool = False):
+    """Неделя цикла; last — последняя неделя, до которой можно листать."""
+    prefix = f"pastweek:{cycle.id}" if past else "week"
     days = p.week_days(cycle, week)
     lines = [f"<b>Неделя {week} из {p.WEEKS}</b> · {dm(days[0])}–{dm(days[-1])}"]
     lines += [f"Выполнено: {pct(p.week_stat(cycle, week))}. Ориентир: {p.TARGET_PERCENT}%"]
@@ -185,13 +197,14 @@ def week_view(cycle: Cycle, week: int):
         lines += [f"Изменить: {escape(review.changes)}"]
     nav = []
     if week > 1:
-        nav.append(btn(f"◀️ {week - 1}", f"week:{week - 1}"))
-    if week < p.WEEKS:
-        nav.append(btn(f"{week + 1} ▶️", f"week:{week + 1}"))
-    return "\n".join(lines), kb(nav)
+        nav.append(btn(f"◀️ {week - 1}", f"{prefix}:{week - 1}"))
+    if week < last:
+        nav.append(btn(f"{week + 1} ▶️", f"{prefix}:{week + 1}"))
+    return "\n".join(lines), kb(nav, [btn("⬅️ К циклу", f"past:{cycle.id}")] if past else [])
 
 
 def progress_lines(cycle: Cycle, pauses, today: date) -> list[str]:
+    today = p.as_of(cycle, today)
     now = p.week_no(cycle, today)
     lines = []
     for w in range(1, min(now, p.WEEKS) + 1):
@@ -202,7 +215,7 @@ def progress_lines(cycle: Cycle, pauses, today: date) -> list[str]:
             lines.append(f"<code>{w:>2}</code> нет плана")
         else:
             star = " ✅" if s.percent >= p.TARGET_PERCENT else ""
-            tail = " (идёт)" if w == now else star
+            tail = " (идёт)" if w == now and cycle.status == ACTIVE else star
             lines.append(f"<code>{w:>2} {bar(s.percent)} {s.percent}%</code>{tail}")
     avg = p.average_percent(cycle, pauses, today)
     if avg is not None:
@@ -223,7 +236,44 @@ def progress_view(cycle: Cycle, pauses, today: date):
         head = "<b>Все 12 недель позади</b>"
     else:
         head = f"<b>Идёт неделя {now} из {p.WEEKS}</b>"
-    return "\n".join([head, "", *progress_lines(cycle, pauses, today)]), None
+    return "\n".join([head, "", *progress_lines(cycle, pauses, today)]), kb(
+        [btn("📚 Прошлые циклы", "history")]
+    )
+
+
+def short(text: str, limit: int = 300) -> str:
+    return escape(text if len(text) <= limit else text[: limit - 1] + "…")
+
+
+def history_view(cycles: list[Cycle], pauses, today: date):
+    if not cycles:
+        return "📚 Завершённых циклов пока нет. Они появятся здесь после первого.", None
+    rows = []
+    for c in reversed(cycles[-20:]):
+        average = p.average_percent(c, pauses, p.as_of(c, today))
+        rows.append(
+            [
+                btn(
+                    f"{c.start:%d.%m.%Y} · {'нет данных' if average is None else f'{average}%'}",
+                    f"past:{c.id}",
+                )
+            ]
+        )
+    return "📚 <b>Прошлые циклы</b>\n\nДата старта и средний процент. Нажмите, чтобы посмотреть.", kb(*rows)
+
+
+def past_view(cycle: Cycle, pauses, today: date):
+    end = min(p.as_of(cycle, today), p.week_days(cycle, p.WEEKS)[-1])
+    lines = [f"📚 <b>Цикл {cycle.start:%d.%m.%Y}–{max(end, cycle.start):%d.%m.%Y}</b>"]
+    for title, text in (("Видение", cycle.vision_long), ("На 12 недель", cycle.vision_12)):
+        if text:
+            lines += ["", f"<b>{title}</b>\n<i>{short(text)}</i>"]
+    lines += ["", *progress_lines(cycle, pauses, today)]
+    if cycle.lessons:
+        lines += ["", f"<b>Выводы</b>\n{escape(cycle.lessons)}"]
+    return "\n".join(lines), kb(
+        [btn("📅 Недели и обзоры", f"pastweek:{cycle.id}:1")], [btn("⬅️ Все циклы", "history")]
+    )
 
 
 def final_view(cycle: Cycle, pauses, today: date):
@@ -319,6 +369,7 @@ def settings_view(user: User, cycle: Cycle | None):
     rows.append([btn("💬 Выключить поддержку" if user.support else "💬 Включить поддержку", "support")])
     if cycle and cycle.status == ACTIVE:
         rows.append([btn("🌅 Видение", "vision"), btn("🏁 Завершить цикл", "finish")])
+    rows.append([btn("📦 Выгрузить мои данные", "export")])
     rows.append([btn("🗑 Удалить все мои данные", "wipe")])
     return text, kb(*rows)
 

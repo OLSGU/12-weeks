@@ -1,6 +1,17 @@
-from datetime import date, time
+from datetime import date, datetime, time
 
-from sqlalchemy import JSON, BigInteger, Date, Float, ForeignKey, String, Text, UniqueConstraint, true
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+    true,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 DRAFT, ACTIVE, FINISHED = "draft", "active", "finished"
@@ -28,6 +39,7 @@ class User(Base):
     last_morning: Mapped[date | None]
     last_evening: Mapped[date | None]
     last_review: Mapped[date | None]
+    snooze_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     blocked: Mapped[bool] = mapped_column(default=False)
     support: Mapped[bool] = mapped_column(default=True, server_default=true())
     pauses: Mapped[list["Pause"]] = children("Pause.id")
@@ -53,6 +65,7 @@ class Cycle(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(16), default=DRAFT)
     start: Mapped[date | None]
+    ended: Mapped[date | None]  # когда цикл завершили, в том числе досрочно
     vision_long: Mapped[str | None] = mapped_column(Text)
     vision_12: Mapped[str | None] = mapped_column(Text)
     lessons: Mapped[str | None] = mapped_column(Text)

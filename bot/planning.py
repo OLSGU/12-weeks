@@ -35,6 +35,16 @@ def week_days(cycle: Cycle, week: int) -> list[date]:
     return [first + timedelta(days=i) for i in range(7)]
 
 
+def as_of(cycle: Cycle, today: date) -> date:
+    """Дата, на которую считать прогресс: у завершённого цикла — день завершения."""
+    return min(today, cycle.ended) if cycle.ended else today
+
+
+def last_week(cycle: Cycle, today: date) -> int:
+    """Последняя неделя, которая уже началась (от 1 до 12)."""
+    return min(max(week_no(cycle, as_of(cycle, today)), 1), WEEKS)
+
+
 def is_live(t: Tactic, d: date) -> bool:
     return t.since <= d and (t.until is None or d <= t.until)
 
@@ -114,6 +124,11 @@ def day_items(cycle: Cycle, d: date) -> list[DayItem]:
         elif t.kind == WEEKLY and (done or stat.done < stat.planned):
             items.append(DayItem(t, done, stat, stat.planned - stat.done > days_after))
     return items
+
+
+def has_urgent(cycle: Cycle, d: date) -> bool:
+    """Остались ли несделанные действия, которые нельзя отложить на другой день."""
+    return any(i.urgent and not i.done for i in day_items(cycle, d))
 
 
 def current_value(goal: Goal) -> float:

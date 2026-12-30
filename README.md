@@ -58,14 +58,29 @@ git pull && docker compose up -d --build
 
 Структура базы обновляется сама при старте.
 
-### Резервная копия
+### Резервные копии
+
+Сервис `backup` раз в сутки сохраняет копию базы в папку `backups` и хранит её 14 дней
+(`BACKUP_KEEP_DAYS` в `.env`). Проверить: `docker compose logs backup` и `sudo ls -lh backups`.
+
+**Копии лежат на том же сервере.** Чтобы пережить его поломку, регулярно скачивайте их к себе.
+Внутри личные данные всех пользователей, поэтому доступ к файлам есть только у root.
+
+Внеочередная копия, например перед обновлением:
 
 ```bash
-docker compose exec -T db pg_dump -U bot bot > backup.sql
+docker compose exec -T db pg_dump -U bot --clean --if-exists bot | gzip > backup.sql.gz
 ```
 
-Восстановление в пустую базу: `docker compose exec -T db psql -U bot bot < backup.sql`.
-Команда `docker compose down -v` удаляет все данные.
+Восстановление **заменяет текущие данные** содержимым копии:
+
+```bash
+docker compose stop bot
+sudo gunzip -c backups/bot-ДАТА.sql.gz | docker compose exec -T db psql -U bot -d bot -v ON_ERROR_STOP=1 --single-transaction
+docker compose start bot
+```
+
+Команда `docker compose down -v` удаляет базу, но не папку `backups`.
 
 ## Правила подсчёта
 
@@ -100,6 +115,8 @@ alembic revision --autogenerate -m "описание"   # после правк�
 | `bot/planning.py` | правила метода: недели, проценты, план на день |
 | `bot/service.py` | операции с циклами, целями и действиями |
 | `bot/method.py` | описание методики |
+| `bot/export.py` | выгрузка данных пользователя |
+| `scripts/backup.sh` | ежедневные копии базы |
 | `bot/ui.py` | тексты экранов и кнопки |
 | `bot/handlers/` | реакции на сообщения и нажатия |
 | `bot/scheduler.py` | напоминания |

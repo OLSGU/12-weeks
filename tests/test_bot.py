@@ -4,6 +4,7 @@
 Все таблицы в ней пересоздаются!
 """
 
+import json
 import os
 from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
@@ -13,7 +14,13 @@ from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
 from aiogram.exceptions import TelegramForbiddenError
-from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendMessage
+from aiogram.methods import (
+    AnswerCallbackQuery,
+    EditMessageReplyMarkup,
+    EditMessageText,
+    SendDocument,
+    SendMessage,
+)
 from aiogram.types import CallbackQuery, Chat, InlineKeyboardMarkup, Message, Update
 from aiogram.types import User as TgUser
 from sqlalchemy import func, select
@@ -47,12 +54,17 @@ class CheckHtml(HTMLParser):
 class FakeTelegram(BaseSession):
     def __init__(self):
         super().__init__()
-        self.sent, self.alerts, self.forbidden = [], [], False
+        self.sent, self.alerts, self.files, self.forbidden = [], [], {}, False
 
     async def make_request(self, bot, method, timeout=None):
         if isinstance(method, AnswerCallbackQuery):
             self.alerts.append(method.text)
             return True
+        if isinstance(method, EditMessageReplyMarkup):
+            return True
+        if isinstance(method, SendDocument):
+            self.files[method.document.filename.rsplit(".")[-1]] = method.document.data
+            return Message(message_id=1, date=datetime.now(UTC), chat=Chat(id=1, type="private"))
         assert isinstance(method, SendMessage | EditMessageText), method
         if self.forbidden:
             raise TelegramForbiddenError(method=method, message="blocked")
@@ -134,9 +146,17 @@ async def app(monkeypatch):
         await c.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     # Обработчики — глобальные объекты модулей, в тестах отвязываем их от прошлого диспетчера
-    from bot.handlers import goals, menu, review, settings, setup
+    from bot.handlers import goals, history, menu, review, settings, setup
 
-    for r in (menu.router, menu.fallback, setup.router, goals.router, review.router, settings.router):
+    for r in (
+        menu.router,
+        menu.fallback,
+        setup.router,
+        goals.router,
+        history.router,
+        review.router,
+        settings.router,
+    ):
         r._parent_router = None
     bot = Bot("1:x", session=FakeTelegram(), default=DefaultBotProperties(parse_mode="HTML"))
     yield Client(build_dispatcher(sessions, CONFIG), bot, sessions, monkeypatch)
@@ -465,3 +485,69 @@ async def test_support_messages_and_switch(app):
     assert "Поддержка: включена" in await app.press("support")
     app.at(MON + timedelta(days=42), 8)
     assert "Половина пути" in (await app.tick())[0]
+
+
+async def test_snooze(app):
+    await setup_cycle(app)
+    app.at(MON, 21)
+    await app.tick()
+    assert "Напомню в 21:30" in await app.click("Через 30 минут")
+    app.at(MON, 21, 29)
+    assert await app.tick() == []
+    app.at(MON, 21, 30)
+    assert "Остались неотмеченные" in (await app.tick())[0]
+    assert await app.tick() == []
+    # Отсрочка есть и на экране «Сегодня», а о сделанном больше не напоминаем
+    await app.write(ui.TODAY)
+    await app.click("Через час")
+    await app.click("Тренировка")
+    app.at(MON, 22, 30)
+    assert await app.tick() == []
+    app.at(MON, 23, 30)
+    assert "уже завтра" in await app.press("snooze:60")
+    # Просроченная отсрочка не всплывает на другой день
+    app.at(MON + timedelta(days=2), 21)
+    await app.tick()
+    await app.press("snooze:60")
+    app.at(MON + timedelta(days=3), 0, 30)
+    assert await app.tick() == []
+
+
+async def test_history_and_export(app):
+    await setup_cycle(app)
+    assert "пока нет" in await app.write("/history")
+    app.at(MON)
+    await app.write(ui.TODAY)
+    await app.click("Тренировка")
+    app.at(MON + timedelta(days=6), 19)
+    await app.write(ui.REVIEW)
+    for answer in ("Бегал <много>", "Дождь", "Зонт", "80,5"):
+        await app.write(answer)
+    # Досрочное завершение на второй неделе: следующие недели не портят средний процент
+    app.at(MON + timedelta(days=8))
+    await app.press("finish2")
+    app.at(MON + timedelta(days=60))
+    text = await app.write(ui.PROGRESS)
+    assert "Среднее за завершённые недели: <b>25%</b>" in text and "идёт" not in text
+    await app.click("Прошлые циклы")
+    text = await app.click("12.01.2026 · 25%")
+    assert "12.01.2026–20.01.2026" in text and "80,5 → 77 кг" in text
+    assert "Помешало: Дождь" in await app.click("Недели и обзоры")
+    assert "Неделя 2" in await app.click("2 ▶️")
+    assert [len(r) for r in app.tg.sent[-1].reply_markup.inline_keyboard] == [1, 1]  # дальше листать некуда
+    cycle_id = (await app.cycle("finished")).id
+    assert "устарела" in await app.press(f"past:{cycle_id}", uid=2)
+
+    # Незаконченная настройка другого пользователя не попадает в чужую выгрузку
+    await app.write("/start", 2)
+    await app.click("Москва", 2)
+    await app.click("Сегодня", 2)
+    await app.write("Чужое видение", 2)
+    await app.press("export", 2)
+    assert "Чужое видение" in app.tg.files["txt"].decode("utf-8-sig")
+    await app.press("export")
+    text, data = app.tg.files["txt"].decode("utf-8-sig"), json.loads(app.tg.files["json"])
+    assert "Бегал <много>" in text and "отметки: 12.01" in text and "неделя 1: 80,5 кг" in text
+    assert "Чужое" not in text and "Чужое" not in str(data)
+    assert data["user"]["id"] == 1
+    assert data["cycles"][0]["goals"][0]["tactics"][0]["completions"][0]["day"] == "2026-01-12"

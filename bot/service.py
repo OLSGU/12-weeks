@@ -45,6 +45,14 @@ async def get_cycle(s, user_id: int, *statuses: str) -> Cycle | None:
     return (await s.scalars(query)).first()
 
 
+async def get_cycles(s, user_id: int, *statuses: str) -> list[Cycle]:
+    """Все циклы пользователя, от старых к новым."""
+    query = select(Cycle).where(Cycle.user_id == user_id).order_by(Cycle.id)
+    if statuses:
+        query = query.where(Cycle.status.in_(statuses))
+    return list((await s.scalars(query.execution_options(populate_existing=True))).all())
+
+
 async def start_draft(s, user_id: int) -> Cycle:
     if draft := await get_cycle(s, user_id, DRAFT):
         return draft
@@ -194,8 +202,9 @@ def resume(user: User, today: date) -> None:
             item.end = today - timedelta(days=1)
 
 
-def finish(cycle: Cycle) -> None:
+def finish(cycle: Cycle, today: date) -> None:
     cycle.status = FINISHED
+    cycle.ended = today
 
 
 async def delete_user(s, user_id: int) -> None:

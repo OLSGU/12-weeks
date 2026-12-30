@@ -137,7 +137,7 @@ async def new_cycle(call: CallbackQuery, state: FSMContext, s, user):
         if p.week_no(cycle, today(user)) <= p.WEEKS:
             await say(call, "Текущий цикл ещё идёт. Завершить его досрочно можно в настройках.")
             return
-        service.finish(cycle)
+        service.finish(cycle, today(user))
         await s.flush()
     await service.start_draft(s, user.id)
     await next_step(call, state, s, user)

@@ -15,6 +15,7 @@ from bot.models import ACTIVE, Cycle, User
 log = logging.getLogger(__name__)
 # Если бот был выключен, опоздавшее больше чем на 3 часа сообщение не шлём
 GRACE = timedelta(hours=3)
+EVENING = "🌙 Остались неотмеченные действия:\n"
 
 
 def is_due(now: datetime, at, last) -> bool:
@@ -48,8 +49,13 @@ def due_views(user: User, cycle: Cycle, now: datetime) -> list:
             views.append((text, ui.kb([ui.btn("Начать обзор", "review")])))
     if is_due(now, user.evening_at, user.last_evening):
         user.last_evening = today
-        if any(i.urgent and not i.done for i in p.day_items(cycle, today)):
-            views.append(ui.day_view(cycle, today, today, "🌙 Остались неотмеченные действия:\n"))
+        if p.has_urgent(cycle, today):
+            views.append(ui.day_view(cycle, today, today, EVENING, snooze=True))
+    if user.snooze_until and user.snooze_until <= now:
+        until, user.snooze_until = user.snooze_until, None
+        fresh = now - until < GRACE and until.astimezone(now.tzinfo).date() == today
+        if fresh and not views and p.has_urgent(cycle, today):
+            views.append(ui.day_view(cycle, today, today, EVENING, snooze=True))
     return views
 
 
