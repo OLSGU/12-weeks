@@ -189,8 +189,10 @@ async def save_start(event, state, s, user, day: date | None):
 
 
 def start_editable(cycle, now: date) -> bool:
-    """Дату можно менять, пока цикл не начался."""
-    return cycle is not None and (cycle.status == DRAFT or p.week_no(cycle, now) < 1)
+    """Дату можно менять, пока цикл не начался и план не привязан к датам из файла."""
+    if cycle is None:
+        return False
+    return cycle.status == DRAFT or (p.week_no(cycle, now) < 1 and not p.has_dates(cycle))
 
 
 @router.callback_query(F.data == "startask")
@@ -199,7 +201,7 @@ async def start_ask(call: CallbackQuery, state: FSMContext, s, user):
     if start_editable(cycle, today(user)):
         await ask_start(call, state, cycle, today(user))
     else:
-        await say(call, "Цикл уже идёт, дату старта изменить нельзя.")
+        await say(call, "Дату старта изменить нельзя: цикл уже идёт или его даты заданы в загруженном файле.")
 
 
 @router.callback_query(Ask.start, F.data.startswith("start:"))

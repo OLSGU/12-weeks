@@ -82,3 +82,21 @@ def parse_date(text: str, today: date) -> date | None:
             if d >= today:
                 return d
     return None
+
+
+def parse_full_date(text: str, near: date) -> date | None:
+    """Дата с годом или без него. Без года берём тот, при котором дата ближе всего к near."""
+    for fmt in ("%d.%m.%Y", "%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            pass
+    if not (m := re.fullmatch(r"(\d{1,2})[./](\d{1,2})", text)):
+        return None
+    options = []
+    for year in (near.year - 1, near.year, near.year + 1):
+        try:
+            options.append(date(year, int(m[2]), int(m[1])))
+        except ValueError:
+            pass
+    return min(options, key=lambda d: abs((d - near).days), default=None)

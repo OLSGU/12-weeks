@@ -165,6 +165,16 @@ def editable(goal: Goal, edit: Edit) -> list[Tactic]:
     return [t for t in goal.tactics if t.until is None and (t.kind != ONCE or t.week >= edit.week)]
 
 
+def scheduled(goal: Goal, edit: Edit) -> int:
+    """Сколько ещё действует задач с заданным концом: они загружены из файла и меняются через него."""
+    return sum(t.until is not None and t.until >= edit.start for t in goal.tactics)
+
+
+def has_dates(cycle: Cycle) -> bool:
+    """Привязан ли план к датам (загружен из файла): такому циклу нельзя сдвинуть старт."""
+    return any(t.until is not None or t.since != cycle.start for t in cycle.tactics)
+
+
 def review_week(cycle: Cycle, today: date) -> int | None:
     """Какую неделю пора подводить: в последний день недели текущую, в другие дни — прошлую."""
     week = week_no(cycle, today) - (day_index(cycle, today) != 6)

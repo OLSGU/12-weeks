@@ -18,10 +18,11 @@ from aiogram.methods import (
     AnswerCallbackQuery,
     EditMessageReplyMarkup,
     EditMessageText,
+    GetFile,
     SendDocument,
     SendMessage,
 )
-from aiogram.types import CallbackQuery, Chat, InlineKeyboardMarkup, Message, Update
+from aiogram.types import CallbackQuery, Chat, Document, File, InlineKeyboardMarkup, Message, Update
 from aiogram.types import User as TgUser
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -55,6 +56,7 @@ class FakeTelegram(BaseSession):
     def __init__(self):
         super().__init__()
         self.sent, self.alerts, self.files, self.forbidden = [], [], {}, False
+        self.upload = b""
 
     async def make_request(self, bot, method, timeout=None):
         if isinstance(method, AnswerCallbackQuery):
@@ -62,6 +64,8 @@ class FakeTelegram(BaseSession):
             return True
         if isinstance(method, EditMessageReplyMarkup):
             return True
+        if isinstance(method, GetFile):
+            return File(file_id="f", file_unique_id="f", file_path="plan.csv")
         if isinstance(method, SendDocument):
             self.files[method.document.filename.rsplit(".")[-1]] = method.document.data
             return Message(message_id=1, date=datetime.now(UTC), chat=Chat(id=1, type="private"))
@@ -82,7 +86,7 @@ class FakeTelegram(BaseSession):
         pass
 
     async def stream_content(self, *a, **k):
-        yield b""
+        yield self.upload
 
 
 class Client:
@@ -111,6 +115,12 @@ class Client:
 
     async def write(self, text, uid=1):
         return await self.feed(message=self.message(text, uid))
+
+    async def upload(self, text, uid=1, name="plan.csv"):
+        self.tg.upload = text.encode()
+        document = Document(file_id="f", file_unique_id="f", file_name=name, file_size=len(self.tg.upload))
+        message = self.message(None, uid).model_copy(update={"document": document})
+        return await self.feed(message=message)
 
     async def press(self, data, uid=1):
         person = TgUser(id=uid, is_bot=False, first_name="A")
@@ -146,7 +156,7 @@ async def app(monkeypatch):
         await c.run_sync(Base.metadata.create_all)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     # Обработчики — глобальные объекты модулей, в тестах отвязываем их от прошлого диспетчера
-    from bot.handlers import goals, history, menu, review, settings, setup
+    from bot.handlers import goals, history, importing, menu, review, settings, setup
 
     for r in (
         menu.router,
@@ -154,6 +164,7 @@ async def app(monkeypatch):
         setup.router,
         goals.router,
         history.router,
+        importing.router,
         review.router,
         settings.router,
     ):
@@ -551,3 +562,53 @@ async def test_history_and_export(app):
     assert "Чужое" not in text and "Чужое" not in str(data)
     assert data["user"]["id"] == 1
     assert data["cycles"][0]["goals"][0]["tactics"][0]["completions"][0]["day"] == "2026-01-12"
+
+
+async def test_import_plan_from_file(app):
+    head = "Готово,Дата,День,Действие,Направление,Минут,Неделя\n"
+    rows = [f"FALSE,{MON + timedelta(days=7 * w):%d.%m},Пн,Зал <1>,Здоровье,30,{w + 1}\n" for w in range(12)]
+    rows += ["FALSE,13.01,Вт,Аренда,Финансы,15,1\n", "FALSE,14.01,Ср,Налог,Финансы,15,1\n"]
+    app.at(WED)
+    assert "часовой пояс" in await app.upload(head + "".join(rows))
+    await app.write("/start")
+    await app.click("Москва")
+    await app.click("Сегодня")
+    await app.write("Моё видение")
+    assert "только файлы CSV" in await app.upload("x", name="plan.xlsx")
+    assert "Строка 2" in await app.upload(head + "FALSE,99.99,,а,б,1,1")
+    # Без подтверждения ничего не меняется
+    text = await app.upload(head + "".join(rows))
+    assert "Старт: Пн, 12.01.2026" in text and "Здоровье: 12" in text and "Финансы: 2" in text
+    assert "настройка удалится" in text and await app.cycle() is None
+    await app.click("Отмена")
+    assert "устарела" in await app.press("importyes")
+    await app.upload(head + "".join(rows))
+    assert "План загружен: 14" in await app.click("Загрузить")
+    cycle = await app.cycle()
+    assert cycle.vision_long == "Моё видение" and await app.cycle(DRAFT) is None
+    text = await app.write(ui.GOALS)
+    assert "задачи по датам из файла: 2" in text and "Изменить дату" not in str(app.tg.sent[-1].reply_markup)
+    assert "изменить нельзя" in await app.press("startask")
+
+    # Обновление плана по ходу цикла сохраняет отметки, показатели и обзоры
+    app.at(MON + timedelta(days=1))
+    await app.press(f"goalmetric:{cycle.goals[1].id}")
+    await app.write("0 22500 AED")
+    await app.write(ui.TODAY)
+    await app.click("Аренда")
+    await app.click("◀️ Пн")
+    await app.click("Зал")
+    rows[-2] = "FALSE,15.01,Чт,Аренда,Финансы,15,1\n"  # перенесли на другой день: отметка пропадёт
+    text = await app.upload(head + "".join(rows))
+    assert "обновит текущий план" in text and "Пропадут отметки (1)" in text
+    assert p.week_stat(await app.cycle(), 1) == p.Stat(2, 3)
+    await app.click("Загрузить")
+    cycle = await app.cycle()
+    assert p.week_stat(cycle, 1) == p.Stat(1, 3)
+    assert cycle.goals[1].target_value == 22500 and cycle.vision_long == "Моё видение"
+    assert await app.cycle("finished") is None
+    # Другой старт: идущий цикл уходит в историю
+    assert "уйдёт в историю" in await app.upload(head + "FALSE,20.01,,Дело,Ц,1,1\n")
+    await app.click("Загрузить")
+    assert (await app.cycle("finished")).start == MON
+    assert (await app.cycle()).start == date(2026, 1, 20)

@@ -26,6 +26,7 @@ async def main() -> None:
         [
             BotCommand(command="today", description="План на сегодня"),
             BotCommand(command="settings", description="Настройки"),
+            BotCommand(command="import", description="Загрузить план из таблицы"),
             BotCommand(command="history", description="Прошлые циклы"),
             BotCommand(command="method", description="О методике"),
             BotCommand(command="help", description="Как это работает"),

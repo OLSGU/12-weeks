@@ -304,12 +304,14 @@ def goals_view(cycle: Cycle, today: date):
         lines += ["", f"<b>{escape(g.title)}</b>: {metric(g)}"]
         tactics = p.editable(g, edit)
         lines += [f"• {escape(t.title)} <i>({schedule(t)})</i>" for t in tactics]
-        if not tactics:
+        if count := p.scheduled(g, edit):
+            lines.append(f"• <i>и задачи по датам из файла: {count}</i>")
+        elif not tactics:
             lines.append("⚠️ Пока нет действий")
         rows.append([btn(f"🎯 {g.title}", f"goal:{g.id}")])
     if len(cycle.open_goals) < MAX_GOALS:
         rows.append([btn("➕ Добавить цель", "goaladd")])
-    if not_started:
+    if not_started and (cycle.status == DRAFT or not p.has_dates(cycle)):
         rows.append([btn("📅 Изменить дату старта", "startask")])
     if cycle.status == DRAFT:
         lines += [
@@ -330,6 +332,8 @@ def goal_view(cycle: Cycle, g: Goal, today: date):
         "",
     ]
     lines += [f"• {escape(t.title)} <i>({schedule(t)})</i>" for t in tactics] or ["Действий пока нет."]
+    if count := p.scheduled(g, p.edit_point(cycle, today)):
+        lines += ["", f"Ещё задач по датам: {count}. Их меняют в таблице: /import"]
     rows = [[btn(f"✏️ {t.title}", f"tac:{t.id}")] for t in tactics]
     if len(tactics) < MAX_TACTICS:
         rows.append([btn("➕ Добавить действие", f"tacadd:{g.id}")])
@@ -369,6 +373,7 @@ def settings_view(user: User, cycle: Cycle | None):
     rows.append([btn("💬 Выключить поддержку" if user.support else "💬 Включить поддержку", "support")])
     if cycle and cycle.status == ACTIVE:
         rows.append([btn("🌅 Видение", "vision"), btn("🏁 Завершить цикл", "finish")])
+    rows.append([btn("📥 Загрузить план из файла", "import")])
     rows.append([btn("📦 Выгрузить мои данные", "export")])
     rows.append([btn("🗑 Удалить все мои данные", "wipe")])
     return text, kb(*rows)
